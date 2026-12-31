@@ -3,55 +3,44 @@
 // writes a bible.com-ready 365(-ish)-day plan.
 //
 // Source: https://westernprelacy.org/daily-bible-readings/
-// URL pattern: https://westernprelacy.org/wp-content/uploads/{year}/01/{MM}-{MonthName}-{year}.pdf
+// The upload folder differs from year to year, so PDF links are read from that page.
 //
-// Usage: node scripts/scrape_armenian_readings.js [year]
+// Usage: node scripts/scrape_armenian_readings.js <year>
 
 const fs = require("fs");
 const path = require("path");
-const https = require("https");
 const pdf = require("pdf-parse");
 
-const YEAR = parseInt(process.argv[2], 10) || 2026;
+const YEAR = parseInt(process.argv[2], 10);
+if (!YEAR) {
+  console.error("Usage: node scripts/scrape_armenian_readings.js <year>");
+  process.exit(1);
+}
 const RAW_DIR = path.join(__dirname, "..", "raw_pdfs");
 const OUT_PATH = path.join(__dirname, "..", "data", `armenian_${YEAR}_plan.json`);
 
+const INDEX_URL = "https://westernprelacy.org/daily-bible-readings/";
+const FEBRUARY_DAYS = new Date(Date.UTC(YEAR, 2, 0)).getUTCDate();
+
 const MONTHS = [
-  ["01", "January", 31], ["02", "February", 28], ["03", "March", 31],
+  ["01", "January", 31], ["02", "February", FEBRUARY_DAYS], ["03", "March", 31],
   ["04", "April", 30], ["05", "May", 31], ["06", "June", 30],
   ["07", "July", 31], ["08", "August", 31], ["09", "September", 30],
   ["10", "October", 31], ["11", "November", 30], ["12", "December", 31],
 ];
-// Note: does not adjust February for leap years - fine for 2026 (not a leap year).
-// A future run for a leap year should bump Feb to 29 here.
 
-function monthUrl(mm, name) {
-  return `https://westernprelacy.org/wp-content/uploads/${YEAR}/01/${mm}-${name}-${YEAR}.pdf`;
+async function httpGet(url) {
+  const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  return Buffer.from(await res.arrayBuffer());
 }
 
-function download(url, destPath) {
-  return new Promise((resolve, reject) => {
-    const doGet = (u, redirectsLeft) => {
-      https.get(u, { headers: { "User-Agent": "Mozilla/5.0" } }, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
-          doGet(new URL(res.headers.location, u).toString(), redirectsLeft - 1);
-          return;
-        }
-        if (res.statusCode !== 200) {
-          reject(new Error(`HTTP ${res.statusCode} for ${u}`));
-          return;
-        }
-        const chunks = [];
-        res.on("data", (c) => chunks.push(c));
-        res.on("end", () => {
-          const buf = Buffer.concat(chunks);
-          fs.writeFileSync(destPath, buf);
-          resolve(buf);
-        });
-      }).on("error", reject);
-    };
-    doGet(url, 5);
-  });
+let indexHtml;
+async function monthUrl(mm, name) {
+  indexHtml = indexHtml || (await httpGet(INDEX_URL)).toString("utf8");
+  const m = new RegExp(`https://westernprelacy\\.org/wp-content/uploads/[\\d/]+${mm}-${name}-${YEAR}\\.pdf`).exec(indexHtml);
+  if (!m) throw new Error(`No ${name} ${YEAR} PDF linked on ${INDEX_URL} (not published yet?)`);
+  return m[0];
 }
 
 async function getMonthBuffer(mm, name) {
@@ -59,8 +48,11 @@ async function getMonthBuffer(mm, name) {
   if (fs.existsSync(dest)) {
     return fs.readFileSync(dest);
   }
+  const buffer = await httpGet(await monthUrl(mm, name));
+  if (buffer.subarray(0, 4).toString() !== "%PDF") throw new Error(`Download for ${name} ${YEAR} is not a PDF`);
   fs.mkdirSync(RAW_DIR, { recursive: true });
-  return download(monthUrl(mm, name), dest);
+  fs.writeFileSync(dest, buffer);
+  return buffer;
 }
 
 // --- Parsing ---
@@ -80,7 +72,7 @@ function normalizeWhitespace(s) {
 // "...Matthew 3:1-17" preceded by "Blessing of Water:". A label is a capitalized word/phrase immediately
 // followed by ":" where the character before the colon is a letter (not a digit) - genuine
 // "Book chapter:verse" references always have a digit right before the colon, so this is unambiguous.
-const INLINE_LABEL = /\b[A-Z][a-zA-Z]*(?:\s+(?:\([^)]*\)|[A-Za-z]+)){0,8}:\s*/g;
+const INLINE_LABEL = /\b[A-Z][a-zA-Z]*(?:\s+(?:\([^)]*\)|Sts?\.|[A-Za-z]+)){0,8}:\s*/g;
 
 function splitReferences(referencesRaw) {
   if (!referencesRaw) return [];

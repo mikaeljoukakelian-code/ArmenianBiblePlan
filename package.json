@@ -7,7 +7,10 @@
   "scripts": {
     "gen:nt": "node scripts/generate_nt_plan.js",
     "gen:armenian": "node scripts/scrape_armenian_readings.js",
-    "gen:site": "node scripts/build_site.js"
+    "gen:site": "node scripts/build_site.js",
+    "check:data": "node scripts/validate_armenian_refs.js",
+    "check:church": "node scripts/compare_church_calendar.js",
+    "test": "node --test"
   },
   "dependencies": {
     "pdf-parse": "^1.1.1"

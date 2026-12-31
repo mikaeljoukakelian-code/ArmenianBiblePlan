@@ -51,6 +51,48 @@ function normalizeBookName(name) {
   return BOOK_NAME_ALIASES[name] || name;
 }
 
+// Typos in the source PDFs; corrected here so they survive re-running the scraper.
+const REFERENCE_FIXES = {
+  "Mark 11:27-22:17": "Mark 11:27-12:17",
+  "2 Corinthians 6:16-17:1": "2 Corinthians 6:16-7:1",
+  "1 Timothy 2:15-19": "2 Timothy 2:15-19",
+  "Exodus 13:24-15:21": "Exodus 14:24-15:21",
+  "Hebrews 11:32-42": "Hebrews 11:32-12:2",
+  "Malachi 4:5-7": "Malachi 4:5-6",
+  "Isaiah 45:16-26": "Isaiah 45:16-25",
+};
+
+// Parses "Isaiah 51:15-52:3", "Mark 10:35-45" or "Genesis 1:1"; returns null for unknown books.
+function parseReference(ref) {
+  const m = /^([1-3]?\s?[A-Za-z][A-Za-z. ]*?)\s+(\d+):(\d+)(?:[-\u2013\u2014](?:(\d+):)?(\d+))?/.exec(ref);
+  if (!m) return null;
+  const book = normalizeBookName(m[1].trim());
+  const code = BOOK_CODES[book];
+  if (!code) return null;
+  const startChapter = parseInt(m[2], 10);
+  const startVerse = parseInt(m[3], 10);
+  const hasRange = m[5] !== undefined;
+  const endChapter = m[4] ? parseInt(m[4], 10) : startChapter;
+  const endVerse = hasRange ? parseInt(m[5], 10) : startVerse;
+  return { book, code, startChapter, startVerse, endChapter, endVerse, crossesChapters: endChapter !== startChapter };
+}
+
+// bible.com version IDs. WARMB (OT) and WANTACOC (NT) lack the deuterocanonical books, so those use ՆԷԱ.
+const ARMENIAN_OT_VERSION_ID = 1987; // WARMB, Western Armenian 1853
+const ARMENIAN_NT_VERSION_ID = 2325; // WANTACOC, Catholicosate of Cilicia
+const ARMENIAN_DEUTERO_VERSION_ID = 2860; // ՆԷԱ New Ejmiatsin
+const ENGLISH_VERSION_ID = 114; // NKJV
+
+const NT_BOOKS = new Set(NEW_TESTAMENT.map(([name]) => name));
+const DEUTERO_BOOKS = new Set([
+  "Tobit", "Judith", "Wisdom", "Sirach", "Baruch", "1 Maccabees", "2 Maccabees",
+]);
+
+function armenianVersionId(book) {
+  if (DEUTERO_BOOKS.has(book)) return ARMENIAN_DEUTERO_VERSION_ID;
+  return NT_BOOKS.has(book) ? ARMENIAN_NT_VERSION_ID : ARMENIAN_OT_VERSION_ID;
+}
+
 const PSALMS_CHAPTER_COUNT = 150;
 const PROVERBS_CHAPTER_COUNT = 31;
 
@@ -68,6 +110,13 @@ module.exports = {
   BOOK_CODES,
   BOOK_NAME_ALIASES,
   normalizeBookName,
+  REFERENCE_FIXES,
+  parseReference,
+  ARMENIAN_OT_VERSION_ID,
+  ARMENIAN_NT_VERSION_ID,
+  ENGLISH_VERSION_ID,
+  DEUTERO_BOOKS,
+  armenianVersionId,
   PSALMS_CHAPTER_COUNT,
   PROVERBS_CHAPTER_COUNT,
   flattenChapters,

@@ -5,38 +5,25 @@
 
 const fs = require("fs");
 const path = require("path");
-const { NEW_TESTAMENT, BOOK_CODES, normalizeBookName } = require("./bible_data");
+const {
+  REFERENCE_FIXES, parseReference, DEUTERO_BOOKS, armenianVersionId, ENGLISH_VERSION_ID,
+} = require("./bible_data");
 
-const ARM_PLAN = require(path.join(__dirname, "..", "data", "armenian_2026_plan.json"));
-// Last verse of each chapter that starts or sits inside a chapter-spanning reading, per bible.com version
-// (versions differ, e.g. Matthew 15 has 39 verses in NKJV but 38 in WANTACOC).
-const LAST_VERSE = require(path.join(__dirname, "..", "data", "chapter_last_verse.json"));
+// The two newest years are embedded, so the arrows work across New Year.
+const dataDir = path.join(__dirname, "..", "data");
+const PLANS = fs.readdirSync(dataDir)
+  .filter((f) => /^armenian_\d{4}_plan\.json$/.test(f))
+  .sort()
+  .slice(-2)
+  .map((f) => require(path.join(dataDir, f)));
+const LATEST_META = PLANS[PLANS.length - 1].meta;
+const { lastVerse: knownLastVerse } = require("./verse_counts");
 
-// Typos in the source PDFs; corrected here so they survive re-running the scraper.
-const REFERENCE_FIXES = {
-  "Mark 11:27-22:17": "Mark 11:27-12:17",
-  "2 Corinthians 6:16-17:1": "2 Corinthians 6:16-7:1",
-};
-
-// Bible versions used for links:
-//  - WARMB (Western Armenian Bible 1853): standard 39-book Old Testament, Armenian.
-//  - WANTACOC (Western Armenian New Translation, Armenian Catholicosate of Cilicia): New Testament, Armenian.
-//  - NKJV: English, for readers who want a parallel English reference.
-//  - Neither WARMB, WANTACOC, nor NKJV include the deuterocanonical/Apocrypha books the lectionary
-//    occasionally references (Tobit, Judith, Wisdom, Sirach, Baruch, 1-2 Maccabees). For those, the
-//    Armenian link falls back to the ՆԷԱ (New Ejmiatsin) Bible, version 2860, which does include them,
-//    and no English link is shown (verified live: none of WARMB/WANTACOC/NKJV render those chapters).
-const ARMENIAN_OT_VERSION_ID = 1987; // WARMB
-const ARMENIAN_NT_VERSION_ID = 2325; // WANTACOC
-const ARMENIAN_DEUTERO_VERSION_ID = 2860; // ՆԷԱ Նոր Էջմիածին Աստվածաշունչ (fallback only)
-const ENGLISH_VERSION_ID = 114; // NKJV
 // bible.com links that include the version name are the form its app opens most reliably; version 2860 has none we can use.
-const VERSION_ABBR = { 114: "NKJV", 1987: "WARMB", 2325: "WANTACOC" };
-
-const NT_BOOKS = new Set(NEW_TESTAMENT.map(([name]) => name));
-const DEUTERO_BOOKS = new Set([
-  "Tobit", "Judith", "Wisdom", "Sirach", "Baruch", "1 Maccabees", "2 Maccabees",
-]);
+const GRABAR_VERSION_ID = 2909;
+const VERSION_ABBR = { 114: "NKJV", 1987: "WARMB", 2325: "WANTACOC", [GRABAR_VERSION_ID]: encodeURIComponent("ԳՐԲ1895") };
+// A longer range is one the church selects readings from, not one to read straight through.
+const MAX_CHAPTERS_READ_THROUGH = 10;
 
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -57,24 +44,6 @@ function classifyDay(title) {
   return { fast, feast };
 }
 
-// Parses a reference like "Isaiah 51:15-52:3" (crosses chapters), "Mark 10:35-45" (same chapter), or
-// "Genesis 1:1" (single verse). bible.com only supports verse-precise links within a single chapter,
-// so cross-chapter refs are resolved into two same-chapter links by the caller: the exact starting
-// verse, and the ending chapter's 1-through-endVerse range.
-function parseReference(ref) {
-  const m = /^([1-3]?\s?[A-Za-z][A-Za-z. ]*?)\s+(\d+):(\d+)(?:[-\u2013\u2014](?:(\d+):)?(\d+))?/.exec(ref);
-  if (!m) return null;
-  const book = normalizeBookName(m[1].trim());
-  const code = BOOK_CODES[book];
-  if (!code) return null;
-  const startChapter = parseInt(m[2], 10);
-  const startVerse = parseInt(m[3], 10);
-  const hasRange = m[5] !== undefined;
-  const endChapter = m[4] ? parseInt(m[4], 10) : startChapter;
-  const endVerse = hasRange ? parseInt(m[5], 10) : startVerse;
-  return { book, code, startChapter, startVerse, endChapter, endVerse, crossesChapters: endChapter !== startChapter };
-}
-
 function bibleLink(versionId, code, chapter, verse, endVerse) {
   const versePart = verse ? (endVerse && endVerse !== verse ? `.${verse}-${endVerse}` : `.${verse}`) : "";
   const abbr = VERSION_ABBR[versionId] ? `.${VERSION_ABBR[versionId]}` : "";
@@ -83,7 +52,7 @@ function bibleLink(versionId, code, chapter, verse, endVerse) {
 
 const missingCounts = new Set();
 function lastVerse(versionId, code, chapter) {
-  const n = (LAST_VERSE[versionId] || {})[`${code}.${chapter}`];
+  const n = knownLastVerse(versionId, code, chapter);
   if (!n) missingCounts.add(`${versionId}/${code}.${chapter}`);
   return n;
 }
@@ -106,16 +75,25 @@ function buildRefLinks(ref) {
   if (!parsed) return { text: ref, unresolved: true };
   const { book, code, startChapter, startVerse, endChapter, endVerse, crossesChapters } = parsed;
   const isDeutero = DEUTERO_BOOKS.has(book);
-  const isNt = NT_BOOKS.has(book);
-  const armVersionId = isDeutero ? ARMENIAN_DEUTERO_VERSION_ID : (isNt ? ARMENIAN_NT_VERSION_ID : ARMENIAN_OT_VERSION_ID);
+  const armVersionId = armenianVersionId(book);
 
   const armLink = (chapter, from, to) => bibleLink(armVersionId, code, chapter, from, to);
   const enLink = (chapter, from, to) => (isDeutero ? null : bibleLink(ENGLISH_VERSION_ID, code, chapter, from, to));
+  // Whether the Grabar version has the deuterocanonical books is unconfirmed.
+  const grabarLink = (chapter, from, to) => (isDeutero ? null : bibleLink(GRABAR_VERSION_ID, code, chapter, from, to));
+  const links = (chapter, from, to, enTo = to) => ({
+    grabarUrl: grabarLink(chapter, from, to), armUrl: armLink(chapter, from, to), enUrl: enLink(chapter, from, enTo),
+  });
 
-  // "selections" spans (e.g. Genesis 4:1-50:26) are far too long to split chapter by chapter.
-  if (!crossesChapters || /selections/i.test(ref)) {
-    const to = crossesChapters ? undefined : endVerse;
-    return { text: ref, armDeutero: isDeutero, parts: [{ label: null, armUrl: armLink(startChapter, startVerse, to), enUrl: enLink(startChapter, startVerse, to) }] };
+  if (!crossesChapters) {
+    return { text: ref, armDeutero: isDeutero, parts: [{ label: null, ...links(startChapter, startVerse, endVerse) }] };
+  }
+
+  if (endChapter - startChapter >= MAX_CHAPTERS_READ_THROUGH) {
+    // Verse 1 is omitted so the link opens the whole chapter.
+    const from = startVerse === 1 ? undefined : startVerse;
+    const text = /selections/i.test(ref) ? ref : `${ref} (selections)`;
+    return { text, armDeutero: isDeutero, parts: [{ label: null, ...links(startChapter, from) }] };
   }
 
   const parts = [];
@@ -123,14 +101,14 @@ function buildRefLinks(ref) {
     const from = chapter === startChapter ? startVerse : 1;
     const armTo = chapter === endChapter ? endVerse : lastVerse(armVersionId, code, chapter);
     const enTo = chapter === endChapter ? endVerse : (isDeutero ? null : lastVerse(ENGLISH_VERSION_ID, code, chapter));
-    parts.push({ label: rangeLabel(chapter, from, armTo), armUrl: armLink(chapter, from, armTo), enUrl: enLink(chapter, from, enTo) });
+    parts.push({ label: rangeLabel(chapter, from, armTo), ...links(chapter, from, armTo, enTo) });
   }
   return { text: ref, armDeutero: isDeutero, parts };
 }
 
-// Precompute the full 365-day calendar (including "No Readings" days) with resolved links, used both
+// Precompute every calendar day (including "No Readings" days) with resolved links, used both
 // for server-rendered HTML and as an embedded JSON blob the client script uses to find "today".
-const CALENDAR_DAYS = ARM_PLAN.calendar.map((d) => {
+const CALENDAR_DAYS = PLANS.flatMap((p) => p.calendar).map((d) => {
   const dateStr = `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
   const { fast, feast } = classifyDay(d.title);
   return {
@@ -145,7 +123,7 @@ const CALENDAR_DAYS = ARM_PLAN.calendar.map((d) => {
 });
 
 if (missingCounts.size) {
-  throw new Error(`Missing chapter verse counts in data/chapter_last_verse.json: ${[...missingCounts].sort().join(", ")}`);
+  throw new Error(`Unknown chapter lengths: ${[...missingCounts].sort().join(", ")}`);
 }
 
 const DEUTERO_NOTE = ' <sup title="Not in WARMB/WANTACOC or NKJV; shown from the ՆԷԱ (New Ejmiatsin) Armenian Bible instead.">&dagger;</sup>';
@@ -172,8 +150,8 @@ function renderPill(url, label, cls) {
   return url ? `<a class="pill ${cls}" href="${url}" target="_blank" rel="noopener">${label}</a>` : "";
 }
 
-function renderPills(armUrl, enUrl) {
-  return `<span class="pills">${renderPill(armUrl, "Armenian", "arm")}${renderPill(enUrl, "English", "en")}</span>`;
+function renderPills({ grabarUrl, armUrl, enUrl }) {
+  return `<span class="pills">${renderPill(grabarUrl, "Գրաբար", "grabar")}${renderPill(armUrl, "Armenian", "arm")}${renderPill(enUrl, "English", "en")}</span>`;
 }
 
 // The card shows one reference per row with Armenian/English buttons; passages that cross a chapter
@@ -184,9 +162,9 @@ function renderCardReading(r) {
   const ref = escapeHtml(r.text.replace(/[.\s]+$/, "")).replace(/-/g, "&#8288;&ndash;&#8288;") + (r.armDeutero ? DEUTERO_NOTE : "");
   if (r.parts.length === 1) {
     const [only] = r.parts;
-    return `<div class="reading"><div class="reading-row"><span class="ref">${ref}</span>${renderPills(only.armUrl, only.enUrl)}</div></div>`;
+    return `<div class="reading"><div class="reading-row"><span class="ref">${ref}</span>${renderPills(only)}</div></div>`;
   }
-  const parts = r.parts.map((p, i) => `<div class="reading-part"><span class="part-label"><b>Part ${i + 1}</b>${p.label}</span>${renderPills(p.armUrl, p.enUrl)}</div>`).join("");
+  const parts = r.parts.map((p, i) => `<div class="reading-part"><span class="part-label"><b>Part ${i + 1}</b>${p.label}</span>${renderPills(p)}</div>`).join("");
   return `<div class="reading"><div class="reading-row"><span class="ref">${ref}</span></div>${parts}</div>`;
 }
 
@@ -229,7 +207,7 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Armenian Apostolic Daily Bible Readings - 2026</title>
+<title>Armenian Apostolic Daily Bible Readings</title>
 <style>
   body { font-family: Georgia, 'Times New Roman', serif; line-height: 1.5; color: #222; background: #fdfaf5; margin: 0; padding: 0 0 3rem; }
   .banner { width: 100%; max-height: 260px; object-fit: cover; object-position: center 35%; display: block; }
@@ -240,18 +218,28 @@ const html = `<!DOCTYPE html>
   .more-info { font-size: 0.9rem; color: #555; margin-bottom: 1.5rem; }
   .more-info summary { cursor: pointer; color: #7a1f2b; font-weight: bold; margin-bottom: 0.5rem; }
   .more-info p { margin: 0.5rem 0; }
+  .more-info h3 { font-size: 0.95rem; color: #7a1f2b; margin: 0.9rem 0 0.3rem; }
+  .more-info ul { margin: 0.3rem 0; padding-left: 1.2rem; }
+  .more-info li { margin: 0.25rem 0; }
   .today-wrap { position: relative; margin: 1.6rem 0 1.5rem; }
   .today-legend { position: absolute; top: -0.8rem; left: 50%; transform: translateX(-50%); z-index: 1; margin: 0; padding: 0 0.7rem; border: none; background: #fdfaf5; font-size: 0.95rem; font-weight: normal; font-style: italic; color: #6a5153; white-space: nowrap; }
   @media (max-width: 360px) { .today-legend { font-size: 0.85rem; padding: 0 0.4rem; } }
   #today-card { border: 2px solid #7a1f2b; background: #fff8ef; border-radius: 10px; padding: 1.1rem 1.2rem 1rem; }
   #today-card.feast { border-color: #c9971b; background: #fff8e2; }
   #today-card.fast { border-color: #5b7c99; background: #eef4f8; }
-  .today-nav { display: flex; align-items: center; gap: 0.5rem; }
-  .today-date { flex: 1; text-align: center; font-size: 1.15rem; font-weight: bold; color: #7a1f2b; }
+  .today-nav { display: flex; align-items: center; gap: 0.5rem; border-top: 1px solid #e8d9c4; margin-top: 0.5rem; padding-top: 0.3rem; }
+  .nav-middle { flex: 1; text-align: center; }
+  .today-date { text-align: center; font-size: 1.15rem; font-weight: bold; color: #7a1f2b; }
+  @media (max-width: 540px) {
+    .banner { max-height: 110px; }
+    .page { padding: 0.75rem; }
+    .today-date { font-size: min(1.05rem, 4.5vw); white-space: nowrap; }
+    #today-card a.pill { padding: 0.4rem 0.65rem; }
+  }
   .nav-arrow { width: 44px; height: 44px; background: none; border: none; color: #7a1f2b; font-size: 1.3rem; line-height: 1; cursor: pointer; flex: none; padding: 0; opacity: 0.7; }
   .nav-arrow:hover:not(:disabled) { opacity: 1; }
   .nav-arrow:disabled { color: #c9b8bc; cursor: default; opacity: 0.4; }
-  .back-link { display: inline-block; margin-top: 0.5rem; font-size: 0.85rem; }
+  .back-link { font-size: 0.85rem; }
   .card-meta { margin-top: 0.3rem; text-align: center; font-size: 0.9rem; }
   .readings { margin-top: 0.5rem; border-top: 1px solid #e8d9c4; }
   .reading { padding: 0.65rem 0.2rem; border-bottom: 1px solid #efe3d2; }
@@ -264,6 +252,7 @@ const html = `<!DOCTYPE html>
   .pills { display: flex; gap: 0.4rem; flex: none; font-family: system-ui, sans-serif; }
   a.pill { font-size: 0.82rem; padding: 0.4rem 0.85rem; border-radius: 999px; border: 1px solid #7a1f2b; color: #7a1f2b; background: #fff; text-decoration: none; }
   a.pill.arm { background: #7a1f2b; color: #fff; }
+  a.pill.grabar { background: #f3e6cf; border-color: #8c6a2f; color: #4a3410; }
   a.pill:hover { opacity: 0.85; text-decoration: none; }
   .filter-controls { display: grid; grid-template-columns: minmax(190px, 0.7fr) minmax(0, 1.3fr); gap: 0.75rem; margin-bottom: 1rem; }
   .filter-controls label { display: flex; flex-direction: column; gap: 0.3rem; color: #444; font-size: 0.9rem; font-weight: bold; }
@@ -296,30 +285,39 @@ const html = `<!DOCTYPE html>
 <body>
 <img class="banner" src="${bgFileName}" alt="Sevan peninsula monasteries, Armenia">
 <div class="page">
-<h1>📖 Armenian Apostolic Daily Bible Readings (2026)</h1>
 
 <div class="today-wrap">
   <h2 id="today-heading" class="today-legend">Give us this day our daily bread</h2>
   <div id="today-card">
+    <div id="today-date" class="today-date" aria-live="polite">Loading...</div>
+    <div id="today-body">Loading...</div>
     <div class="today-nav">
       <button id="prev-day" class="nav-arrow" type="button" aria-label="Previous day">&larr;</button>
-      <span id="today-date" class="today-date" aria-live="polite">Loading...</span>
+      <span class="nav-middle"><a href="#" id="back-to-today" class="back-link" style="display:none;">&uarr; Back to Today</a></span>
       <button id="next-day" class="nav-arrow" type="button" aria-label="Next day">&rarr;</button>
     </div>
-    <div id="today-body">Loading...</div>
-    <a href="#" id="back-to-today" class="back-link" style="display:none;">&uarr; Back to Today</a>
   </div>
 </div>
 
-<p class="summary">Daily Scripture readings for 2026 following the Armenian Apostolic Church's liturgical calendar, compiled by AREC (Western Prelacy).</p>
+<h1>📖 Armenian Apostolic Daily Bible Readings</h1>
+<p class="summary">Daily Scripture readings following the Armenian Apostolic Church's liturgical calendar, compiled by AREC (Western Prelacy).</p>
 <details class="more-info">
   <summary>More info</summary>
-  <p lang="hy">${escapeHtml(ARM_PLAN.meta.nameHy)}</p>
-  <p>${escapeHtml(ARM_PLAN.meta.descriptionEn)}</p>
-  <p>${escapeHtml(ARM_PLAN.meta.attributionEn)}</p>
-  <p>Armenian links use the Western Armenian Bible (WARMB, bible.com version ${ARMENIAN_OT_VERSION_ID}) for Old Testament readings and the Western Armenian New Translation (WANTACOC, version ${ARMENIAN_NT_VERSION_ID}) for New Testament readings. English "EN" links use the NKJV (version ${ENGLISH_VERSION_ID}). A few readings cite deuterocanonical books (Tobit, Judith, Wisdom, Sirach, Baruch, 1-2 Maccabees, marked &dagger;) that aren't included in WARMB, WANTACOC, or the NKJV - those links fall back to the ՆԷԱ (New Ejmiatsin) Armenian Bible, and no English link is shown. <span class="badge feast-badge">Feast</span> and <span class="badge fast-badge">Fast</span> days are highlighted below.</p>
+  <p lang="hy">${escapeHtml(LATEST_META.nameHy.replace(/ \d{4}\./, "։"))}</p>
+  <p>The Church's appointed readings for each day, following its feasts, fasts and commemorations. Compiled by the Armenian Religious Education Council (AREC), Western Prelacy of the Armenian Apostolic Church of America (<a href="${escapeHtml(LATEST_META.sourceUrl)}" target="_blank" rel="noopener">source</a>).</p>
+  <h3>Bible versions</h3>
+  <ul>
+    <li><b>Գրաբար</b> (Classical Armenian): 1895 edition</li>
+    <li><b>Armenian</b> (Western): Old Testament, 1853 Bible (WARMB); New Testament, Catholicosate of Cilicia translation (WANTACOC)</li>
+    <li><b>English</b>: New King James Version</li>
+    <li><b>&dagger;</b> Deuterocanonical books (such as Wisdom or Sirach): New Ejmiatsin Armenian Bible only</li>
+  </ul>
+  <h3>Why read Գրաբար?</h3>
+  <p>It is no longer spoken, but it is still the language of Armenian worship. The Bible was first translated into it in the 5th century, soon after Mesrop Mashtots created the alphabet, and that translation is often called the &ldquo;Queen of translations&rdquo;. Reading it connects your daily reading with what you hear in church.</p>
+  <p><span class="badge feast-badge">Feast</span> and <span class="badge fast-badge">Fast</span> days are highlighted.</p>
 </details>
 
+<h2 id="list-heading">All readings</h2>
 <div class="filter-controls">
   <label for="month-filter">Go to month
     <select id="month-filter" class="month-filter">
@@ -331,6 +329,7 @@ const html = `<!DOCTYPE html>
     <input type="search" id="text-filter" class="filter" placeholder="Type a date, feast, or book (e.g. Isaiah)...">
   </label>
 </div>
+<p id="list-empty" class="no-readings" hidden>No matching readings.</p>
 <ul class="plan" id="plan-list">
 ${renderCalendarDays()}
 </ul>
@@ -341,21 +340,31 @@ ${renderCalendarDays()}
   var MONTH_NAMES = ${JSON.stringify(MONTH_NAMES)};
 
   function todayStr() {
+    // ?date=YYYY-MM-DD previews the page as it will look on that day.
+    var preview = new URLSearchParams(location.search).get('date');
+    if (/^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$/.test(preview || '')) return preview;
     var d = new Date();
     var mm = String(d.getMonth() + 1).padStart(2, '0');
     var dd = String(d.getDate()).padStart(2, '0');
-    return { full: d.getFullYear() + '-' + mm + '-' + dd, monthDay: mm + '-' + dd };
+    return d.getFullYear() + '-' + mm + '-' + dd;
   }
 
+  var TODAY = todayStr();
+  var YEAR = TODAY.slice(0, 4);
+
+  // A date without data gets a placeholder; another year's readings would be wrong.
   function findTodayIndex() {
-    var today = todayStr();
-    var idx = CALENDAR.findIndex(function (d) { return d.date === today.full; });
-    if (idx === -1) idx = CALENDAR.findIndex(function (d) { return d.date.slice(5) === today.monthDay; });
+    var idx = CALENDAR.findIndex(function (d) { return d.date >= TODAY; });
+    if (idx !== -1 && CALENDAR[idx].date === TODAY) return idx;
+    if (idx === -1) idx = CALENDAR.length;
+    var parts = TODAY.split('-');
+    var label = new Date(parts[0], parts[1] - 1, parts[2]).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    CALENDAR.splice(idx, 0, { date: TODAY, dateLabel: label, html: '<div class="readings"><div class="reading"><span class="no-readings">Readings for this date have not been added yet.</span></div></div>' });
     return idx;
   }
 
   var todayIndex = findTodayIndex();
-  var viewedIndex = todayIndex === -1 ? 0 : todayIndex;
+  var viewedIndex = todayIndex;
 
   function renderCard(index) {
     if (index < 0) index = 0;
@@ -366,12 +375,8 @@ ${renderCalendarDays()}
     var body = document.getElementById('today-body');
     var date = document.getElementById('today-date');
     var backLink = document.getElementById('back-to-today');
-    if (!entry) {
-      body.innerHTML = '<span class="unresolved">No reading found - browse the full list below.</span>';
-      return;
-    }
     body.innerHTML = entry.html;
-    date.textContent = entry.dateLabel;
+    date.textContent = entry.dateLabel + ', ' + entry.date.slice(0, 4);
     card.classList.toggle('feast', !!entry.feast);
     card.classList.toggle('fast', !!entry.fast);
     document.querySelectorAll('#plan-list li.is-today').forEach(function (li) { li.classList.remove('is-today'); });
@@ -392,7 +397,7 @@ ${renderCalendarDays()}
   document.getElementById('next-day').addEventListener('click', function () { renderCard(viewedIndex + 1); });
   document.getElementById('back-to-today').addEventListener('click', function (e) {
     e.preventDefault();
-    renderCard(todayIndex === -1 ? 0 : todayIndex);
+    renderCard(todayIndex);
   });
 
   var input = document.querySelector('input.filter');
@@ -402,17 +407,23 @@ ${renderCalendarDays()}
   function applyFilter() {
     var query = input.value.trim().toLowerCase();
     var selectedMonth = monthSelect.value;
+    var shown = 0;
     list.querySelectorAll('li').forEach(function (li) {
+      var matchesYear = li.dataset.date.slice(0, 4) === YEAR;
       var matchesMonth = selectedMonth === 'all' || li.dataset.date.slice(5, 7) === selectedMonth;
       var matchesText = li.textContent.toLowerCase().includes(query);
-      li.style.display = matchesMonth && matchesText ? '' : 'none';
+      var visible = matchesYear && matchesMonth && matchesText;
+      li.style.display = visible ? '' : 'none';
+      if (visible) shown++;
     });
+    document.getElementById('list-empty').hidden = shown > 0;
   }
 
   input.addEventListener('input', applyFilter);
   monthSelect.addEventListener('change', applyFilter);
 
-  monthSelect.value = String(new Date().getMonth() + 1).padStart(2, '0');
+  document.getElementById('list-heading').textContent = 'All ' + YEAR + ' readings';
+  monthSelect.value = TODAY.slice(5, 7);
   applyFilter();
 </script>
 </body>
