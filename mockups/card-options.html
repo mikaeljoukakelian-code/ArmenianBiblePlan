@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Daily reading card - layout options</title>
+<style>
+  body { font-family: Georgia, 'Times New Roman', serif; color: #222; background: #fdfaf5; margin: 0; padding: 1rem; display: flex; flex-wrap: wrap; gap: 1.5rem 2.5rem; width: 800px; }
+  .opt { width: 358px; padding: 0.5rem 0 1rem; }
+  .label { font: bold 0.8rem/1 system-ui, sans-serif; color: #888; margin: 0 0 0.6rem; }
+
+  .card { border: 2px solid #7a1f2b; background: #fff8ef; border-radius: 10px; padding: 0.9rem 1rem 1rem; }
+  .nav { display: flex; align-items: center; gap: 0.25rem; }
+  .arrow { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; color: #7a1f2b; font-size: 1.3rem; opacity: 0.75; }
+  .date { flex: 1; text-align: center; font-size: 1.15rem; font-weight: bold; color: #7a1f2b; }
+
+  .readings { margin-top: 0.5rem; border-top: 1px solid #e8d9c4; }
+  .reading { padding: 0.65rem 0.2rem; border-bottom: 1px solid #efe3d2; }
+  .reading:last-child { border-bottom: none; padding-bottom: 0.1rem; }
+  .ref { font-size: 1.05rem; font-weight: bold; color: #222; }
+  .row { display: flex; align-items: center; gap: 0.5rem; justify-content: space-between; }
+  .part { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.4rem; padding-left: 0.6rem; border-left: 3px solid #e1c9a6; }
+  .part .what { font-size: 0.9rem; color: #555; }
+  .part .what b { color: #7a1f2b; font-weight: bold; margin-right: 0.3rem; }
+  .pills { display: flex; gap: 0.35rem; flex: none; font-family: system-ui, sans-serif; }
+  .pill { font-size: 0.78rem; padding: 0.28rem 0.7rem; border-radius: 999px; border: 1px solid #7a1f2b; color: #7a1f2b; background: #fff; }
+  .pill.arm { background: #7a1f2b; color: #fff; }
+
+  /* A: quiet line above the box */
+  .a-line { text-align: center; font-style: italic; font-size: 1.05rem; color: #6a5153; margin: 0 0 0.6rem; }
+
+  /* B: centered title with rules and attribution */
+  .b-title { display: flex; align-items: center; gap: 0.7rem; margin: 0 0.2rem 0.7rem; }
+  .b-title::before, .b-title::after { content: ""; flex: 1; height: 1px; background: #c9a98a; }
+  .b-title div { text-align: center; }
+  .b-title h2 { margin: 0; font-size: 1.05rem; font-weight: normal; font-style: italic; color: #6a5153; line-height: 1.25; border: none; padding: 0; }
+  .b-title small { font: 0.72rem system-ui, sans-serif; color: #9a8478; letter-spacing: 0.04em; }
+
+  /* C: legend sitting on the top border */
+  .c-wrap { position: relative; margin-top: 0.9rem; }
+  .c-legend { position: absolute; top: -0.78rem; left: 50%; transform: translateX(-50%); background: #fdfaf5; padding: 0 0.7rem; font-style: italic; font-size: 0.95rem; color: #6a5153; white-space: nowrap; }
+  .c-wrap .card { padding-top: 1.1rem; }
+
+  /* D: colored header band that is part of the box */
+  .d-card { padding: 0; overflow: hidden; }
+  .d-band { background: #7a1f2b; color: #fff4e6; text-align: center; font-style: italic; font-size: 0.98rem; padding: 0.55rem 0.8rem; }
+  .d-body { padding: 0.6rem 1rem 1rem; }
+</style>
+</head>
+<body>
+
+<div class="opt" id="opt-a">
+  <p class="label">OPTION A - quiet italic line above the box</p>
+  <p class="a-line">Give us this day our daily bread</p>
+  <div class="card">
+    <div class="nav"><span class="arrow">&larr;</span><span class="date">Friday, October 2</span><span class="arrow">&rarr;</span></div>
+    <div class="readings">
+      <div class="reading">
+        <div class="row"><span class="ref">2 Corinthians 12:19 &ndash; 13:4</span></div>
+        <div class="part"><span class="what"><b>Part 1</b>12:19 to end of chapter</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+        <div class="part"><span class="what"><b>Part 2</b>13:1&ndash;4</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+      </div>
+      <div class="reading">
+        <div class="row"><span class="ref">Mark 11:15&ndash;26</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="opt" id="opt-b">
+  <p class="label">OPTION B - centered title with rules and Matthew 6:11</p>
+  <div class="b-title"><div><h2>Give us this day our daily bread</h2><small>MATTHEW 6:11</small></div></div>
+  <div class="card">
+    <div class="nav"><span class="arrow">&larr;</span><span class="date">Friday, October 2</span><span class="arrow">&rarr;</span></div>
+    <div class="readings">
+      <div class="reading">
+        <div class="row"><span class="ref">2 Corinthians 12:19 &ndash; 13:4</span></div>
+        <div class="part"><span class="what"><b>Part 1</b>12:19 to end of chapter</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+        <div class="part"><span class="what"><b>Part 2</b>13:1&ndash;4</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+      </div>
+      <div class="reading">
+        <div class="row"><span class="ref">Mark 11:15&ndash;26</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="opt" id="opt-c">
+  <p class="label">OPTION C - label sitting on the box border</p>
+  <div class="c-wrap">
+    <span class="c-legend">Give us this day our daily bread</span>
+    <div class="card">
+      <div class="nav"><span class="arrow">&larr;</span><span class="date">Friday, October 2</span><span class="arrow">&rarr;</span></div>
+      <div class="readings">
+        <div class="reading">
+          <div class="row"><span class="ref">2 Corinthians 12:19 &ndash; 13:4</span></div>
+          <div class="part"><span class="what"><b>Part 1</b>12:19 to end of chapter</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+          <div class="part"><span class="what"><b>Part 2</b>13:1&ndash;4</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+        </div>
+        <div class="reading">
+          <div class="row"><span class="ref">Mark 11:15&ndash;26</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="opt" id="opt-d">
+  <p class="label">OPTION D - colored header band as part of the box</p>
+  <div class="card d-card">
+    <div class="d-band">Give us this day our daily bread</div>
+    <div class="d-body">
+      <div class="nav"><span class="arrow">&larr;</span><span class="date">Friday, October 2</span><span class="arrow">&rarr;</span></div>
+      <div class="readings">
+        <div class="reading">
+          <div class="row"><span class="ref">2 Corinthians 12:19 &ndash; 13:4</span></div>
+          <div class="part"><span class="what"><b>Part 1</b>12:19 to end of chapter</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+          <div class="part"><span class="what"><b>Part 2</b>13:1&ndash;4</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+        </div>
+        <div class="reading">
+          <div class="row"><span class="ref">Mark 11:15&ndash;26</span><span class="pills"><span class="pill arm">Armenian</span><span class="pill">English</span></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
